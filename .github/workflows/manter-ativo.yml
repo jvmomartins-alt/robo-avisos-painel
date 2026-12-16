@@ -14,7 +14,7 @@ jobs:
   manter:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: |
           git config user.name "robo-avisos"
           git config user.email "robo-avisos@users.noreply.github.com"
