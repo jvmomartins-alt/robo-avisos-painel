@@ -17,10 +17,13 @@ function somaDias(iso, n) {
   return d.toISOString().slice(0, 10);
 }
 
-// Mesmo padrão do painel: compromissos antigos sem o campo avisam 1 h antes se tiverem horário
-function avisoDe(a) {
-  if (typeof a.aviso === 'number') return a.aviso;
-  return a.hora ? 60 : -1;
+// Lista de avisos do compromisso (igual ao painel):
+// '7h' = às 7h do dia; números = minutos antes ('0','15','30','60','120','1440').
+// Antigos: campo 'aviso' (um só) ou, sem nada, 1 h antes se tiver horário.
+function avisosDe(a) {
+  if (Array.isArray(a.avisos)) return a.avisos.map(String);
+  if (typeof a.aviso === 'number') return a.aviso < 0 ? [] : [String(a.aviso)];
+  return a.hora ? ['60'] : [];
 }
 
 // Para quem vai o aviso
@@ -31,39 +34,50 @@ function destinatarios(quem) {
   return pais.length ? pais : PAIS; // só as crianças → avisa os dois
 }
 
-// Quando o aviso deve sair (em milissegundos)
-function momentoDoAviso(a) {
-  const av = avisoDe(a);
-  if (av < 0 || !a.data) return null;
-  if (a.hora) return new Date(`${a.data}T${a.hora}:00${FUSO}`).getTime() - av * 60000;
+// Quando um aviso deve sair (em milissegundos)
+function momentoDoAviso(a, av) {
+  if (!a.data) return null;
+  if (av === '7h') return new Date(`${a.data}T07:00:00${FUSO}`).getTime();
+  const min = /^\d+$/.test(av) ? parseInt(av, 10) : NaN;
+  if (isNaN(min)) return null;
+  if (a.hora) return new Date(`${a.data}T${a.hora}:00${FUSO}`).getTime() - min * 60000;
   // sem horário: 7h do dia, ou 19h da véspera se for "1 dia antes"
-  if (av >= 1440) return new Date(`${somaDias(a.data, -1)}T19:00:00${FUSO}`).getTime();
+  if (min >= 1440) return new Date(`${somaDias(a.data, -1)}T19:00:00${FUSO}`).getTime();
   return new Date(`${a.data}T07:00:00${FUSO}`).getTime();
 }
 
-function textoDoAviso(a, hojeISO) {
-  const av = avisoDe(a);
+function textoDoAviso(a, hojeISO, av) {
   const dia = a.data === hojeISO ? 'Hoje' : a.data === somaDias(hojeISO, 1) ? 'Amanhã' : a.data.split('-').reverse().join('/');
   let quando = a.hora ? `${dia} às ${a.hora}` : `${dia} (sem horário)`;
-  if (a.hora && av > 0 && av < 1440) quando += av >= 60 ? ` · em ${av / 60} h` : ` · em ${av} min`;
-  if (a.hora && av === 0) quando = `Agora · ${a.hora}`;
+  const min = /^\d+$/.test(av) ? parseInt(av, 10) : NaN; // '7h' não é "minutos antes"
+  if (a.hora && min > 0 && min < 1440) quando += min >= 60 ? ` · em ${min / 60} h` : ` · em ${min} min`;
+  if (a.hora && av === '0') quando = `Agora · ${a.hora}`;
   const quem = Array.isArray(a.quem) && a.quem.length ? ` · ${a.quem.join(', ')}` : '';
   return { title: `📅 ${a.titulo || 'Compromisso'}`, body: `${quando}${quem}${a.descricao ? '\n' + a.descricao : ''}` };
 }
 
-// Decide o que enviar (separado para poder testar sem Firebase)
+// Decide o que enviar (separado para poder testar sem Firebase).
+// Se vários avisos do mesmo compromisso estiverem vencidos ao mesmo tempo, manda só um (o mais recente).
 function escolherAvisos(compromissos, agoraMs) {
   const hoje = hojeEmBrasilia(agoraMs);
   const saida = [];
   for (const a of compromissos) {
     if (a.concluida === true || a.status === 'concluida' || a.status === 'entregue') continue;
-    const alvo = momentoDoAviso(a);
-    if (alvo === null) continue;
-    if (agoraMs < alvo) continue;                                    // ainda não é hora
-    if (agoraMs - alvo > ATRASO_MAXIMO_MIN * 60000) continue;        // passou demais
-    const chave = `${a.data} ${a.hora || ''} ${avisoDe(a)}`;
-    if (a.avisoEnviado === chave) continue;                          // já avisado
-    saida.push({ a, chave, pessoas: destinatarios(a.quem), ...textoDoAviso(a, hoje) });
+    const enviados = new Set(Array.isArray(a.avisosEnviados) ? a.avisosEnviados : []);
+    if (a.avisoEnviado) enviados.add(a.avisoEnviado); // formato da versão anterior
+    const vencidos = [];
+    for (const av of avisosDe(a)) {
+      const alvo = momentoDoAviso(a, av);
+      if (alvo === null || agoraMs < alvo) continue;                  // ainda não é hora
+      if (agoraMs - alvo > ATRASO_MAXIMO_MIN * 60000) continue;       // passou demais
+      const chave = `${a.data} ${a.hora || ''} ${av}`;
+      if (enviados.has(chave)) continue;                              // já avisado
+      vencidos.push({ av, alvo, chave });
+    }
+    if (!vencidos.length) continue;
+    vencidos.sort((x, y) => y.alvo - x.alvo);
+    const av = vencidos[0].av;
+    saida.push({ a, chaves: vencidos.map(v => v.chave), pessoas: destinatarios(a.quem), ...textoDoAviso(a, hoje, av) });
   }
   return saida;
 }
@@ -112,7 +126,7 @@ async function main() {
       });
       console.log(`- ${e.title} → ${e.pessoas.join(' e ')}: ${r.successCount} enviado(s)`);
     }
-    if (!e.teste) await db.collection('activities').doc(e.a.id).update({ avisoEnviado: e.chave });
+    if (!e.teste) await db.collection('activities').doc(e.a.id).update({ avisosEnviados: admin.firestore.FieldValue.arrayUnion(...e.chaves) });
   }
   for (const id of invalidos) await db.collection('push_tokens').doc(id).delete(); // aparelho que desinstalou/desativou
 }
@@ -120,4 +134,4 @@ async function main() {
 if (require.main === module) {
   main().catch(err => { console.error('Erro:', err.message); process.exit(1); });
 }
-module.exports = { escolherAvisos, momentoDoAviso, destinatarios, avisoDe, hojeEmBrasilia, textoDoAviso };
+module.exports = { escolherAvisos, momentoDoAviso, destinatarios, avisosDe, hojeEmBrasilia, textoDoAviso };
