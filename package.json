@@ -1,0 +1,9 @@
+{
+  "name": "robo-notificacoes-painel",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Envia os avisos de compromissos do Painel Geral de Controle",
+  "main": "enviar-avisos.js",
+  "scripts": { "start": "node enviar-avisos.js" },
+  "dependencies": { "firebase-admin": "^13.0.0" }
+}
