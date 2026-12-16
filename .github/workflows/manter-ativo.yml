@@ -1,0 +1,22 @@
+name: Manter o robô ativo
+
+# O GitHub desliga tarefas agendadas de repositórios sem movimento por 60 dias.
+# Este passo faz um registro vazio todo mês para isso não acontecer.
+on:
+  schedule:
+    - cron: '17 9 1 * *'   # dia 1 de cada mês
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  manter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git config user.name "robo-avisos"
+          git config user.email "robo-avisos@users.noreply.github.com"
+          git commit --allow-empty -m "Manter ativo ($(date +%Y-%m))"
+          git push
