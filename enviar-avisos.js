@@ -8,6 +8,7 @@ const SITE = 'https://monumental-choux-07e0cb.netlify.app/';
 const PAIS = ['João', 'Julia'];
 const FUSO = '-03:00';                 // horário de Brasília (sem horário de verão)
 const ATRASO_MAXIMO_MIN = 120;         // se o robô atrasar mais que isso, não manda aviso velho
+const ANTECIPA_SEG = 150;              // o robô roda a cada 5 min: manda até 2,5 min antes para ficar no horário mais próximo
 
 function hojeEmBrasilia(agoraMs) {
   return new Date(agoraMs - 3 * 3600 * 1000).toISOString().slice(0, 10);
@@ -68,7 +69,7 @@ function escolherAvisos(compromissos, agoraMs) {
     const vencidos = [];
     for (const av of avisosDe(a)) {
       const alvo = momentoDoAviso(a, av);
-      if (alvo === null || agoraMs < alvo) continue;                  // ainda não é hora
+      if (alvo === null || agoraMs + ANTECIPA_SEG * 1000 < alvo) continue; // ainda não é hora
       if (agoraMs - alvo > ATRASO_MAXIMO_MIN * 60000) continue;       // passou demais
       const chave = `${a.data} ${a.hora || ''} ${av}`;
       if (enviados.has(chave)) continue;                              // já avisado
